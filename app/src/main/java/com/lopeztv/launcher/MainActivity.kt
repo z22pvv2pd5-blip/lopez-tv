@@ -63,6 +63,17 @@ class MainActivity : AppCompatActivity() {
             if (border) setStroke(dp(3), Color.WHITE)
         }
 
+    // Cristal líquido: brillo arriba y abajo, borde de luz
+    private fun liquid(radius: Int, strong: Boolean) =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (strong) intArrayOf(0xD9FFFFFF.toInt(), 0x55FFFFFF, 0xA6FFFFFF.toInt())
+            else intArrayOf(0x66FFFFFF, 0x26FFFFFF, 0x40FFFFFF)
+        ).apply {
+            cornerRadius = dp(radius).toFloat()
+            setStroke(dp(if (strong) 2 else 1), if (strong) Color.WHITE else 0x99FFFFFF.toInt())
+        }
+
     private fun label(size: Float) = TextView(this).apply {
         textSize = size
         setTextColor(Color.WHITE)
@@ -153,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         wallpaper = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setColorFilter(Color.argb(70, 0, 0, 0))
+            setColorFilter(Color.argb(30, 0, 0, 0))
             setImageDrawable(photo())
         }
         current = "photo"
@@ -182,23 +193,23 @@ class MainActivity : AppCompatActivity() {
         val hourRow = LinearLayout(this)
         hourRow.addView(clock("h:mm", 52f))
         hourRow.addView(clock(" a", 18f))
-        hourRow.addView(clock("EEEE\nd 'de' MMMM", 14f).apply {
-            isAllCaps = true
-            letterSpacing = 0.1f
-        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(20) })
         time.addView(hourRow)
+        time.addView(clock("EEEE, d 'de' MMMM", 15f))
         top.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
         enter(time, 200, -30)
 
         fun pill(name: String, action: () -> Unit) {
             val b = label(14f).apply {
                 text = name
-                background = shape(0x40FFFFFF, 30)
-                setPadding(dp(14), dp(9), dp(14), dp(9))
+                background = shape(Color.WHITE, 30)
+                setTextColor(Color.BLACK)
+                setShadowLayer(0f, 0f, 0f, 0)
+                setPadding(dp(16), dp(11), dp(16), dp(11))
                 isFocusable = true
                 setOnClickListener { action() }
                 setOnFocusChangeListener { v, f ->
-                    v.background = shape(if (f) 0x80FFFFFF.toInt() else 0x40FFFFFF, 30, f)
+                    v.background = shape(if (f) 0xFF0A84FF.toInt() else Color.WHITE, 30, f)
+                    setTextColor(if (f) Color.WHITE else Color.BLACK)
                     val s = if (f) 1.1f else 1f
                     v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(150).start()
                     if (f) background("photo") { photo() }
@@ -207,10 +218,10 @@ class MainActivity : AppCompatActivity() {
             enter(b, 300L + top.childCount * 100L, -40)
             top.addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
         }
-        pill("Wi-Fi") { open(Settings.ACTION_WIFI_SETTINGS) }
-        pill("Bluetooth") { open(Settings.ACTION_BLUETOOTH_SETTINGS) }
-        pill("Ajustes") { open(Settings.ACTION_SETTINGS) }
-        pill("Foto") { choosePhoto() }
+        pill("📶  Wi-Fi") { open(Settings.ACTION_WIFI_SETTINGS) }
+        pill("🎧  Bluetooth") { open(Settings.ACTION_BLUETOOTH_SETTINGS) }
+        pill("⚙️  Ajustes") { open(Settings.ACTION_SETTINGS) }
+        pill("🖼️  Foto") { choosePhoto() }
         column.addView(top)
 
         column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
@@ -225,7 +236,7 @@ class MainActivity : AppCompatActivity() {
             addView(artistText)
         }
         val player = LinearLayout(this).apply {
-            background = shape(0x66000000, 20)
+            background = shape(0xF21C1C1E.toInt(), 28)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             gravity = android.view.Gravity.CENTER_VERTICAL
             visibility = View.INVISIBLE
@@ -236,7 +247,11 @@ class MainActivity : AppCompatActivity() {
         val title = label(30f).apply { maxLines = 1 }
         column.addView(title)
 
-        val dock = LinearLayout(this).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        val dock = LinearLayout(this).apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }
+        val lens = View(this).apply {
+            background = liquid(34, true)
+            visibility = View.INVISIBLE
+        }
         val pm = packageManager
         listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
             .flatMap { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
@@ -255,10 +270,18 @@ class MainActivity : AppCompatActivity() {
                 val icon = app.loadIcon(pm)
                 val banner = app.activityInfo.loadBanner(pm)
                     ?: app.activityInfo.applicationInfo.loadBanner(pm)
-                val card = ImageView(this).apply {
+                val picture = ImageView(this).apply {
                     setImageDrawable(banner ?: icon)
-                    background = shape(0xCC111111.toInt(), 18)
-                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    scaleType = if (banner != null) ImageView.ScaleType.CENTER_CROP
+                        else ImageView.ScaleType.FIT_CENTER
+                    val inside = if (banner != null) 0 else dp(10)
+                    setPadding(inside, inside, inside, inside)
+                    background = shape(Color.WHITE, 26)
+                    clipToOutline = true
+                }
+                val card = FrameLayout(this).apply {
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    addView(picture)
                     contentDescription = name
                     isFocusable = true
                     setOnClickListener {
@@ -267,7 +290,20 @@ class MainActivity : AppCompatActivity() {
                         if (i != null) startActivity(i)
                     }
                     setOnFocusChangeListener { v, f ->
-                        v.background = shape(if (f) 0xFF1C1C1E.toInt() else 0xCC111111.toInt(), 18, f)
+                        if (f) v.post {
+                            // El lente se estira y se desliza hasta la app
+                            val x = (v.left - (dp(208) - v.width) / 2).toFloat()
+                            if (lens.visibility != View.VISIBLE) {
+                                lens.x = x
+                                lens.visibility = View.VISIBLE
+                            }
+                            lens.scaleX = 1.3f
+                            lens.scaleY = 0.85f
+                            lens.animate().x(x).scaleX(1f).scaleY(1f).setDuration(380)
+                                .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+                        } else v.post {
+                            if (!dock.hasFocus()) lens.visibility = View.INVISIBLE
+                        }
                         val s = if (f) 1.15f else 1f
                         v.animate().scaleX(s).scaleY(s).translationY(if (f) -dp(6).toFloat() else 0f)
                             .setStartDelay(0).setDuration(300)
@@ -295,10 +331,14 @@ class MainActivity : AppCompatActivity() {
             }
 
         val scroll = HorizontalScrollView(this).apply {
-            background = shape(0x33FFFFFF, 26)
             clipToPadding = false
             isHorizontalScrollBarEnabled = false
-            addView(dock)
+            addView(FrameLayout(this@MainActivity).apply {
+                clipChildren = false
+                addView(lens, FrameLayout.LayoutParams(dp(208), dp(120)).apply { topMargin = dp(1) })
+                addView(dock)
+            })
+            background = liquid(40, false)
         }
         column.addView(scroll)
         enter(scroll, 400, 60)
