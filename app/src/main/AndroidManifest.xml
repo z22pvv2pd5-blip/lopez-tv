@@ -7,7 +7,7 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
-
+     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <application
         android:allowBackup="true"
         android:label="Lopez TV"
