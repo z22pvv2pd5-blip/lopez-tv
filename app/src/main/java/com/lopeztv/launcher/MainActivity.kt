@@ -26,7 +26,29 @@ import java.io.File
 // Permite leer la carátula de lo que suena
 class MusicListener : NotificationListenerService()
 
+// Lluvia suave sobre el fondo
+class RainView(context: android.content.Context) : View(context) {
+    private val paint = android.graphics.Paint().apply {
+        color = Color.argb(70, 255, 255, 255)
+        strokeWidth = 2f
+    }
+    private val drops = Array(70) {
+        floatArrayOf(Math.random().toFloat(), Math.random().toFloat(), 0.006f + Math.random().toFloat() * 0.01f)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        for (d in drops) {
+            d[1] = (d[1] + d[2]) % 1f
+            val x = d[0] * width
+            val y = d[1] * height
+            canvas.drawLine(x, y, x - 6f, y + 34f, paint)
+        }
+        postInvalidateOnAnimation()
+    }
+}
+
 class MainActivity : AppCompatActivity() {
+    private lateinit var greeting: TextView
     private lateinit var wallpaper: ImageView
     private val prefs by lazy { getSharedPreferences("lopez", MODE_PRIVATE) }
     private val cover by lazy { File(filesDir, "spotify.jpg") }
@@ -87,17 +109,6 @@ class MainActivity : AppCompatActivity() {
         return if (id != 0) getDrawable(id) else null
     }
 
-    // Degradado con el color del icono de cada app
-    private fun gradient(icon: Drawable): Drawable {
-        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        val old = icon.copyBounds()
-        icon.setBounds(0, 0, 1, 1)
-        icon.draw(Canvas(pixel))
-        icon.bounds = old
-        val color = pixel.getPixel(0, 0) or 0xFF000000.toInt()
-        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.BLACK))
-    }
-
     // Guarda la carátula actual de Spotify y devuelve el nombre de la canción
     private fun readSpotify(): String? = try {
         val manager = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
@@ -109,7 +120,8 @@ class MainActivity : AppCompatActivity() {
             cover.outputStream().use { art.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         }
         val song = data?.getString(MediaMetadata.METADATA_KEY_TITLE)
-        if (song != null) prefs.edit().putString("song", song).apply()
+        if (song != null) prefs.edit().putString("song", song)
+            .putString("artist", data?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: "").apply()
         prefs.getString("song", null)
     } catch (e: SecurityException) {
         null
@@ -125,7 +137,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         readSpotify()
-        current = ""
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        greeting.text = when (hour) {
+            in 5..11 -> "BUENOS DÍAS"
+            in 12..18 -> "BUENAS TARDES"
+            else -> "BUENAS NOCHES"
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -139,7 +156,18 @@ class MainActivity : AppCompatActivity() {
             setColorFilter(Color.argb(70, 0, 0, 0))
             setImageDrawable(photo())
         }
+        current = "photo"
         root.addView(wallpaper)
+        // Zoom lento del fondo
+        listOf("scaleX", "scaleY").forEach {
+            android.animation.ObjectAnimator.ofFloat(wallpaper, it, 1f, 1.1f).apply {
+                duration = 18000
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                start()
+            }
+        }
+        root.addView(RainView(this))
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -149,25 +177,34 @@ class MainActivity : AppCompatActivity() {
 
         val top = LinearLayout(this)
         val time = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        time.addView(clock("h:mm", 56f))
-        time.addView(clock("EEEE, d 'de' MMMM", 16f))
+        greeting = label(13f).apply { letterSpacing = 0.2f }
+        time.addView(greeting)
+        val hourRow = LinearLayout(this)
+        hourRow.addView(clock("h:mm", 52f))
+        hourRow.addView(clock(" a", 18f))
+        hourRow.addView(clock("EEEE\nd 'de' MMMM", 14f).apply {
+            isAllCaps = true
+            letterSpacing = 0.1f
+        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(20) })
+        time.addView(hourRow)
         top.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
         enter(time, 200, -30)
 
-        var first: View? = null
         fun pill(name: String, action: () -> Unit) {
             val b = label(14f).apply {
                 text = name
-                background = shape(0x88222222.toInt(), 30)
+                background = shape(0x40FFFFFF, 30)
                 setPadding(dp(14), dp(9), dp(14), dp(9))
                 isFocusable = true
                 setOnClickListener { action() }
                 setOnFocusChangeListener { v, f ->
-                    v.background = shape(0x88222222.toInt(), 30, f)
+                    v.background = shape(if (f) 0x80FFFFFF.toInt() else 0x40FFFFFF, 30, f)
+                    val s = if (f) 1.1f else 1f
+                    v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(150).start()
                     if (f) background("photo") { photo() }
                 }
             }
-            if (first == null) first = b
+            enter(b, 300L + top.childCount * 100L, -40)
             top.addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
         }
         pill("Wi-Fi") { open(Settings.ACTION_WIFI_SETTINGS) }
@@ -177,7 +214,26 @@ class MainActivity : AppCompatActivity() {
         column.addView(top)
 
         column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        val title = label(28f).apply { maxLines = 1 }
+        val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val songText = label(22f).apply { maxLines = 2 }
+        val artistText = label(15f)
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), 0, 0, 0)
+            addView(label(12f).apply { text = "ESCUCHASTE RECIENTEMENTE" })
+            addView(songText)
+            addView(artistText)
+        }
+        val player = LinearLayout(this).apply {
+            background = shape(0x66000000, 20)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            visibility = View.INVISIBLE
+            addView(art, LinearLayout.LayoutParams(dp(130), dp(130)))
+            addView(info, LinearLayout.LayoutParams(dp(300), -2))
+        }
+        column.addView(player, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+        val title = label(30f).apply { maxLines = 1 }
         column.addView(title)
 
         val dock = LinearLayout(this).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
@@ -201,7 +257,7 @@ class MainActivity : AppCompatActivity() {
                     ?: app.activityInfo.applicationInfo.loadBanner(pm)
                 val card = ImageView(this).apply {
                     setImageDrawable(banner ?: icon)
-                    background = shape(0xEE111111.toInt(), 14)
+                    background = shape(0xCC111111.toInt(), 18)
                     setPadding(dp(5), dp(5), dp(5), dp(5))
                     contentDescription = name
                     isFocusable = true
@@ -211,36 +267,43 @@ class MainActivity : AppCompatActivity() {
                         if (i != null) startActivity(i)
                     }
                     setOnFocusChangeListener { v, f ->
-                        v.background = shape(0xEE111111.toInt(), 14, f)
+                        v.background = shape(if (f) 0xFF1C1C1E.toInt() else 0xCC111111.toInt(), 18, f)
                         val s = if (f) 1.15f else 1f
-                        v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(150).start()
+                        v.animate().scaleX(s).scaleY(s).translationY(if (f) -dp(6).toFloat() else 0f)
+                            .setStartDelay(0).setDuration(300)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
                         if (!f) return@setOnFocusChangeListener
                         title.text = name
-                        if (pkg.contains("spotify")) {
-                            val song = readSpotify()
-                            if (song != null) title.text = "$name  •  $song"
-                        }
-                        background(pkg) {
-                            if (pkg.contains("spotify") && cover.exists())
-                                Drawable.createFromPath(cover.path)
-                            else gradient(icon)
+                        enter(title, 0, 14)
+                        val song = if (pkg.contains("spotify")) readSpotify() else null
+                        if (song != null && cover.exists()) {
+                            songText.text = song
+                            artistText.text = prefs.getString("artist", "")
+                            art.setImageBitmap(BitmapFactory.decodeFile(cover.path))
+                            player.visibility = View.VISIBLE
+                            enter(player, 0, 30)
+                            background("cover$song") { Drawable.createFromPath(cover.path) }
+                        } else {
+                            player.visibility = View.INVISIBLE
+                            background("photo") { photo() }
                         }
                     }
                 }
-                dock.addView(card, LinearLayout.LayoutParams(dp(150), dp(86)).apply {
-                    setMargins(dp(8), 0, dp(8), 0)
+                dock.addView(card, LinearLayout.LayoutParams(dp(172), dp(98)).apply {
+                    setMargins(dp(10), 0, dp(8), 0)
                 })
             }
 
         val scroll = HorizontalScrollView(this).apply {
-            background = shape(0x99222222.toInt(), 22)
+            background = shape(0x33FFFFFF, 26)
+            clipToPadding = false
             isHorizontalScrollBarEnabled = false
             addView(dock)
         }
         column.addView(scroll)
         enter(scroll, 400, 60)
         setContentView(root)
-        first?.requestFocus()
+        dock.getChildAt(0)?.requestFocus()
     }
 
     private fun open(action: String) {
