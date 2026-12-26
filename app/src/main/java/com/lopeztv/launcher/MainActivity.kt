@@ -1,24 +1,36 @@
 package com.lopeztv.launcher
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadata
+import android.media.session.MediaSessionManager
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.view.Gravity
+import android.service.notification.NotificationListenerService
 import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 
+// Permite leer la carátula de lo que suena
+class MusicListener : NotificationListenerService()
+
 class MainActivity : AppCompatActivity() {
     private lateinit var wallpaper: ImageView
     private val prefs by lazy { getSharedPreferences("lopez", MODE_PRIVATE) }
+    private val cover by lazy { File(filesDir, "spotify.jpg") }
+    private var current = ""
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -43,16 +55,91 @@ class MainActivity : AppCompatActivity() {
         setShadowLayer(8f, 0f, 2f, Color.BLACK)
     }
 
+    private fun enter(view: View, delay: Long, fromY: Int) {
+        view.alpha = 0f
+        view.translationY = dp(fromY).toFloat()
+        view.animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(600).start()
+    }
+
+    // Cambia el fondo con un fundido
+    private fun background(key: String, image: () -> Drawable?) {
+        if (key == current) return
+        current = key
+        wallpaper.animate().cancel()
+        wallpaper.animate().alpha(0.15f).setDuration(150).withEndAction {
+            wallpaper.setImageDrawable(image())
+            wallpaper.animate().alpha(1f).setDuration(350).start()
+        }.start()
+    }
+
+    private fun photo(): Drawable? {
+        val path = prefs.getString("photo", null)
+        if (path != null && File(path).exists()) {
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            BitmapFactory.decodeFile(path, o)
+            o.inSampleSize = 1
+            while (o.outWidth / o.inSampleSize > 1920) o.inSampleSize *= 2
+            o.inJustDecodeBounds = false
+            return BitmapDrawable(resources, BitmapFactory.decodeFile(path, o))
+        }
+        val id = resources.getIdentifier("fondo", "drawable", packageName)
+        return if (id != 0) getDrawable(id) else null
+    }
+
+    // Degradado con el color del icono de cada app
+    private fun gradient(icon: Drawable): Drawable {
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val old = icon.copyBounds()
+        icon.setBounds(0, 0, 1, 1)
+        icon.draw(Canvas(pixel))
+        icon.bounds = old
+        val color = pixel.getPixel(0, 0) or 0xFF000000.toInt()
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.BLACK))
+    }
+
+    // Guarda la carátula actual de Spotify y devuelve el nombre de la canción
+    private fun readSpotify(): String? = try {
+        val manager = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val data = manager.getActiveSessions(ComponentName(this, MusicListener::class.java))
+            .firstOrNull { it.packageName.contains("spotify") }?.metadata
+        val art = data?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: data?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        if (art != null) {
+            cover.outputStream().use { art.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        val song = data?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        if (song != null) prefs.edit().putString("song", song).apply()
+        prefs.getString("song", null)
+    } catch (e: SecurityException) {
+        null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.hide()
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        build()
+    }
 
+    override fun onResume() {
+        super.onResume()
+        readSpotify()
+        current = ""
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+    }
+
+    private fun build() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        wallpaper = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        wallpaper = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setColorFilter(Color.argb(70, 0, 0, 0))
+            setImageDrawable(photo())
+        }
         root.addView(wallpaper)
-        loadWallpaper()
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -65,7 +152,9 @@ class MainActivity : AppCompatActivity() {
         time.addView(clock("h:mm", 56f))
         time.addView(clock("EEEE, d 'de' MMMM", 16f))
         top.addView(time, LinearLayout.LayoutParams(0, -2, 1f))
+        enter(time, 200, -30)
 
+        var first: View? = null
         fun pill(name: String, action: () -> Unit) {
             val b = label(14f).apply {
                 text = name
@@ -75,8 +164,10 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { action() }
                 setOnFocusChangeListener { v, f ->
                     v.background = shape(0x88222222.toInt(), 30, f)
+                    if (f) background("photo") { photo() }
                 }
             }
+            if (first == null) first = b
             top.addView(b, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
         }
         pill("Wi-Fi") { open(Settings.ACTION_WIFI_SETTINGS) }
@@ -86,10 +177,10 @@ class MainActivity : AppCompatActivity() {
         column.addView(top)
 
         column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        val title = label(28f)
+        val title = label(28f).apply { maxLines = 1 }
         column.addView(title)
 
-        val dock = LinearLayout(this).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        val dock = LinearLayout(this).apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
         val pm = packageManager
         listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
             .flatMap { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
@@ -105,11 +196,11 @@ class MainActivity : AppCompatActivity() {
             .forEach { app ->
                 val pkg = app.activityInfo.packageName
                 val name = app.loadLabel(pm).toString()
+                val icon = app.loadIcon(pm)
                 val banner = app.activityInfo.loadBanner(pm)
                     ?: app.activityInfo.applicationInfo.loadBanner(pm)
                 val card = ImageView(this).apply {
-                    setImageDrawable(banner ?: app.loadIcon(pm))
-                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageDrawable(banner ?: icon)
                     background = shape(0xEE111111.toInt(), 14)
                     setPadding(dp(5), dp(5), dp(5), dp(5))
                     contentDescription = name
@@ -121,13 +212,23 @@ class MainActivity : AppCompatActivity() {
                     }
                     setOnFocusChangeListener { v, f ->
                         v.background = shape(0xEE111111.toInt(), 14, f)
-                        val s = if (f) 1.1f else 1f
-                        v.animate().scaleX(s).scaleY(s).setDuration(120).start()
-                        if (f) title.text = name
+                        val s = if (f) 1.15f else 1f
+                        v.animate().scaleX(s).scaleY(s).setStartDelay(0).setDuration(150).start()
+                        if (!f) return@setOnFocusChangeListener
+                        title.text = name
+                        if (pkg.contains("spotify")) {
+                            val song = readSpotify()
+                            if (song != null) title.text = "$name  •  $song"
+                        }
+                        background(pkg) {
+                            if (pkg.contains("spotify") && cover.exists())
+                                Drawable.createFromPath(cover.path)
+                            else gradient(icon)
+                        }
                     }
                 }
                 dock.addView(card, LinearLayout.LayoutParams(dp(150), dp(86)).apply {
-                    setMargins(dp(7), 0, dp(7), 0)
+                    setMargins(dp(8), 0, dp(8), 0)
                 })
             }
 
@@ -137,8 +238,9 @@ class MainActivity : AppCompatActivity() {
             addView(dock)
         }
         column.addView(scroll)
+        enter(scroll, 400, 60)
         setContentView(root)
-        dock.getChildAt(0)?.requestFocus()
+        first?.requestFocus()
     }
 
     private fun open(action: String) {
@@ -146,21 +248,6 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(action))
         } catch (e: Exception) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
-        }
-    }
-
-    private fun loadWallpaper() {
-        val options = BitmapFactory.Options().apply { inSampleSize = 1 }
-        val path = prefs.getString("photo", null)
-        if (path != null && File(path).exists()) {
-            options.inJustDecodeBounds = true
-            BitmapFactory.decodeFile(path, options)
-            while (options.outWidth / options.inSampleSize > 1920) options.inSampleSize *= 2
-            options.inJustDecodeBounds = false
-            wallpaper.setImageBitmap(BitmapFactory.decodeFile(path, options))
-        } else {
-            val id = resources.getIdentifier("fondo", "drawable", packageName)
-            if (id != 0) wallpaper.setImageResource(id)
         }
     }
 
@@ -183,7 +270,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Elige tu fondo")
             .setItems(photos.map { it.name }.toTypedArray()) { _, i ->
                 prefs.edit().putString("photo", photos[i].absolutePath).apply()
-                loadWallpaper()
+                current = ""
+                background("photo") { photo() }
             }
             .show()
     }
